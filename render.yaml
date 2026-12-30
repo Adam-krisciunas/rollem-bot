@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: rollem-bot
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: DISCORD_TOKEN
+        sync: false
+      - key: DISCORD_CLIENT_ID
+        sync: false
+      - key: DEFAULT_ROUNDING
+        value: exact
+      - key: PORT
+        value: 3000

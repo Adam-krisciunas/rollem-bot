@@ -28,7 +28,7 @@ See [SYNTAX.md](./SYNTAX.md) for the complete dice syntax reference.
 1. Go to the [Discord Developer Portal](https://discord.com/developers/applications) and click **New Application**.
 2. Open the **Bot** tab:
    - Click **Reset Token** and copy your **Bot Token** (`DISCORD_TOKEN`).
-   - Under **Privileged Gateway Intents**, enable **Message Content Intent** (required for just-roll, `[inline]`, and prefix messages — `/roll` works even without it).
+   - Under **Privileged Gateway Intents**, enable **Message Content Intent**. This client requests it at login, even if your server only uses slash commands.
 3. Open **General Information** and copy your **Application ID** (`DISCORD_CLIENT_ID`).
 4. Open **OAuth2 → URL Generator**:
    - Scopes: `bot`, `applications.commands`
@@ -56,6 +56,14 @@ npm start
 
 Slash commands (`/roll`, `/syntax`) register automatically on startup (`AUTO_REGISTER_COMMANDS=true`). You can also register them manually anytime with `npm run register`.
 
+## Security and limits
+
+- Store the bot token in a local `.env` file or your host's secret variables. Never commit it. If you expose the token, reset it in the Discord Developer Portal and update the host.
+- Use `/roll` with `private` enabled for a result only you can see. Regular chat rolls are visible in the channel. Roll replies suppress mentions and link previews.
+- Each running bot allows eight requests per user in a five-second window across chat and slash commands. Extra chat rolls are ignored. Slash commands get a private cooldown notice.
+- Input is limited to 2,000 characters. All rolls in one message share a work limit of 10,000 by default. Each expression node, die face and per-die operation uses one unit. See [the example configuration](.env.example) for tuning.
+- Use `/healthz` for readiness. It returns HTTP 200 while connected to Discord and 503 otherwise. Use `/health` to check whether the process is running.
+
 ---
 
 ## Hands-Off Always-On Hosting (Minimal Setup / No Hardware Needed)
@@ -66,7 +74,8 @@ Because this bot is stateless and uses < 64 MB of RAM, you don't need to leave y
 1. Push this repo to GitHub.
 2. Create a new project on [Railway](https://railway.app/) → **Deploy from GitHub repo**.
 3. Add environment variables: `DISCORD_TOKEN` and `DISCORD_CLIENT_ID`.
-4. Railway detects `Dockerfile` automatically and keeps the bot running 24/7.
+4. Railway detects `Dockerfile` automatically. Set the health check path to `/healthz` and run a single replica to avoid duplicate Discord replies.
+5. With automatic deploys enabled, pushes to the linked branch trigger a build. A one-time deployment of a particular commit leaves the linked branch unchanged. Merge any fixes into that branch before the next push to keep them live.
 
 ### Option B: Fly.io (Very cheap / tiny 256MB always-on VM)
 A ready-to-use `fly.toml` is already included:

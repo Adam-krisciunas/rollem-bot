@@ -24,6 +24,14 @@ interface RuntimeContext {
   rng: RandomSource;
   rounding: RoundingMode;
   limits: EngineLimits;
+  remainingWork: number;
+}
+
+function spendWork(ctx: RuntimeContext, units = 1): void {
+  ctx.remainingWork -= units;
+  if (ctx.remainingWork < 0) {
+    throw new RollError('This roll is too large. Use fewer dice, operations or repeats.');
+  }
 }
 
 const BURNING_WHEEL_THRESHOLDS: Record<'B' | 'G' | 'W', number> = {
@@ -147,11 +155,9 @@ function makeDieTerm(
   };
 }
 
-function rollSingleFace(sides: number, isFate: boolean, rng: RandomSource): number {
-  if (isFate) {
-    return rng.nextInt(-1, 1);
-  }
-  return rng.nextInt(1, sides);
+function rollSingleFace(sides: number, isFate: boolean, ctx: RuntimeContext): number {
+  spendWork(ctx);
+  return isFate ? ctx.rng.nextInt(-1, 1) : ctx.rng.nextInt(1, sides);
 }
 
 function evaluateDiceNode(node: DiceNode, ctx: RuntimeContext): EvalValue<Fraction> {
@@ -194,8 +200,7 @@ function evaluateDiceNode(node: DiceNode, ctx: RuntimeContext): EvalValue<Fracti
 
     let explosionCount = 0;
     for (let i = 0; i < count; i += 1) {
-      let face = rollSingleFace(sides, isFate, ctx.rng);
-      let isBonus = false;
+      let face = rollSingleFace(sides, isFate, ctx);
       dice.push(makeDieTerm(face, sides, isFate, false, critRange));
       while (face >= threshold) {
         if (explosionCount >= ctx.limits.maxExplosions) {
@@ -204,11 +209,9 @@ function evaluateDiceNode(node: DiceNode, ctx: RuntimeContext): EvalValue<Fracti
         // Mark the die that triggered the explosion
         dice[dice.length - 1].exploded = true;
         explosionCount += 1;
-        face = rollSingleFace(sides, isFate, ctx.rng);
-        isBonus = true;
+        face = rollSingleFace(sides, isFate, ctx);
         dice.push(makeDieTerm(face, sides, isFate, false, critRange));
       }
-      void isBonus;
     }
   } else if (aro) {
     if (sides <= 1) {
@@ -219,12 +222,12 @@ function evaluateDiceNode(node: DiceNode, ctx: RuntimeContext): EvalValue<Fracti
     while (keepRolling) {
       const batch: DieTerm<Fraction>[] = [];
       for (let i = 0; i < count; i += 1) {
-        const face = rollSingleFace(sides, isFate, ctx.rng);
+        const face = rollSingleFace(sides, isFate, ctx);
         batch.push(makeDieTerm(face, sides, isFate, false, critRange));
       }
       const allSame = batch.every((d) => d.rawValue === batch[0].rawValue);
       if (allSame) {
-        if (extraRolls >= ctx.limits.maxExplosions) {
+        if (extraRolls + count > ctx.limits.maxExplosions) {
           throw new RollError(`Exceeded maximum '${aro}' roll-overs (${ctx.limits.maxExplosions})`);
         }
         for (const d of batch) {
@@ -238,7 +241,7 @@ function evaluateDiceNode(node: DiceNode, ctx: RuntimeContext): EvalValue<Fracti
     }
   } else {
     for (let i = 0; i < count; i += 1) {
-      const face = rollSingleFace(sides, isFate, ctx.rng);
+      const face = rollSingleFace(sides, isFate, ctx);
       dice.push(makeDieTerm(face, sides, isFate, false, critRange));
     }
   }
@@ -328,6 +331,7 @@ function compareValues(op: ComparisonOp, left: Fraction, right: Fraction): boole
 }
 
 function evaluateExpr(node: ExprNode, ctx: RuntimeContext): EvalValue<Fraction> {
+  spendWork(ctx);
   switch (node.type) {
     case 'number':
       return {
@@ -363,6 +367,7 @@ function evaluateExpr(node: ExprNode, ctx: RuntimeContext): EvalValue<Fraction> 
       if (!left.dice) {
         throw new RollError(`Per-die operator '${node.op}' must be applied to a dice pool`);
       }
+      spendWork(ctx, left.dice.length);
       const modify = operation(node.op, right.total, ctx.rounding);
       const modifiedDice = left.dice.map((die) => {
         if (die.dropped) return die;
@@ -456,6 +461,13 @@ export function evaluateRollEntry(
   entry: ParsedRollEntry,
   options?: EvalOptions,
 ): RollEntryResult {
+  return evaluateRollEntries([entry], options)[0];
+}
+
+export function evaluateRollEntries(
+  entries: ParsedRollEntry[],
+  options?: EvalOptions,
+): RollEntryResult[] {
   const limits: EngineLimits = {
     ...DEFAULT_LIMITS,
     ...options?.limits,
@@ -464,8 +476,13 @@ export function evaluateRollEntry(
     rng: options?.rng ?? cryptoRng,
     rounding: options?.rounding ?? 'exact',
     limits,
+    remainingWork: limits.maxWorkPerMessage,
   };
+  return entries.map((entry) => evaluateEntry(entry, ctx));
+}
 
+function evaluateEntry(entry: ParsedRollEntry, ctx: RuntimeContext): RollEntryResult {
+  const { limits } = ctx;
   if (entry.repeat > limits.maxRepeats) {
     throw new RollError(
       `Repeat count ${entry.repeat} exceeds maximum allowed (${limits.maxRepeats})`,

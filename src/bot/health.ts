@@ -6,20 +6,27 @@ import { createServer, type Server } from 'node:http';
  */
 export function startHealthServer(
   port: number,
-  getStatus: () => { ready: boolean; guilds: number; uptimeSec: number },
+  isReady: () => boolean,
 ): Server | null {
   if (!Number.isFinite(port) || port <= 0) {
     return null;
   }
 
   const server = createServer((req, res) => {
-    if (req.url === '/' || req.url === '/health' || req.url === '/healthz') {
-      const status = getStatus();
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, ...status }));
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.url === '/healthz') {
+      // Railway uses this route to decide whether to promote a release.
+      const ready = isReady();
+      res.statusCode = ready ? 200 : 503;
+      res.end(JSON.stringify({ ok: ready, ready }));
       return;
     }
-    res.writeHead(404, { 'Content-Type': 'application/json' });
+    if (req.url === '/' || req.url === '/health') {
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+    res.statusCode = 404;
     res.end(JSON.stringify({ ok: false, error: 'Not Found' }));
   });
 

@@ -1,7 +1,8 @@
-import { evaluateRollEntry } from './evaluator.js';
+import { evaluateRollEntries } from './evaluator.js';
 import { parseRollEntry, splitMultiRollInput } from './parser.js';
 import {
   DEFAULT_LIMITS,
+  MAX_INPUT_LENGTH,
   RollError,
   type EvalOptions,
   type ParsedRollEntry,
@@ -51,6 +52,13 @@ export function evaluateRollText(
   rawInput: string,
   options?: EvalOptions,
 ): RollEntryResult[] {
+  return evaluateRollEntries(parseRollText(rawInput, options), options);
+}
+
+function parseRollText(rawInput: string, options?: EvalOptions): ParsedRollEntry[] {
+  if (rawInput.length > MAX_INPUT_LENGTH) {
+    throw new RollError(`Roll input exceeds ${MAX_INPUT_LENGTH} characters.`);
+  }
   const limits = { ...DEFAULT_LIMITS, ...options?.limits };
   const parts = splitMultiRollInput(rawInput);
   if (parts.length === 0) {
@@ -62,8 +70,7 @@ export function evaluateRollText(
     );
   }
 
-  const parsedEntries = parts.map((part) => parseRollEntry(part));
-  return parsedEntries.map((entry) => evaluateRollEntry(entry, options));
+  return parts.map((part) => parseRollEntry(part));
 }
 
 /**
@@ -142,6 +149,8 @@ export function processDiscordMessage(
   parseOpts?: MessageParseOptions,
   evalOpts?: EvalOptions,
 ): MessageRollOutcome {
+  // Do not scan long, unrelated Discord posts for embedded rolls.
+  if (content.length > MAX_INPUT_LENGTH) return { triggered: false, results: [] };
   const cleaned = stripCodeBlocks(content).trim();
   if (!cleaned) {
     return { triggered: false, results: [] };
@@ -156,22 +165,23 @@ export function processDiscordMessage(
     parseOpts?.customPrefix,
   );
   if (explicit) {
-    // For bare `r <sentence>` where the user wasn't trying to roll (e.g., "r u there"),
-    // only treat it as an error if it actually looks like a roll attempt or used `&`/`!r`/`@mention`/customPrefix.
+    // Keep bare `r <sentence>` errors silent so ordinary chat gets no reply.
     const isSoftRPrefix =
       explicit.mode === 'prefix' &&
       /^r\s+/i.test(cleaned) &&
       !(parseOpts?.customPrefix && cleaned.startsWith(parseOpts.customPrefix));
 
+    let entries: ParsedRollEntry[] | undefined;
     try {
-      const results = evaluateRollText(explicit.payload, evalOpts);
+      entries = parseRollText(explicit.payload, evalOpts);
+      const results = evaluateRollEntries(entries, evalOpts);
       return { triggered: true, mode: explicit.mode, results };
     } catch (err) {
       if (isSoftRPrefix) {
-        // Ignore accidental "r u coming?" messages in chat
-        return { triggered: false, results: [] };
+        // Count an evaluated roll against the user limit even if it ran out of work.
+        return { triggered: entries !== undefined, results: [] };
       }
-      const message = err instanceof Error ? err.message : String(err);
+      const message = rollErrorMessage(err);
       return { triggered: true, mode: explicit.mode, results: [], error: message };
     }
   }
@@ -206,14 +216,14 @@ export function processDiscordMessage(
         };
       }
       try {
-        const results = inlineEntries.map((entry) => evaluateRollEntry(entry, evalOpts));
+        const results = evaluateRollEntries(inlineEntries, evalOpts);
         return { triggered: true, mode: 'inline', results };
       } catch (err) {
         return {
           triggered: true,
           mode: 'inline',
           results: [],
-          error: err instanceof Error ? err.message : String(err),
+          error: rollErrorMessage(err),
         };
       }
     }
@@ -261,14 +271,18 @@ export function processDiscordMessage(
   }
 
   try {
-    const results = parsedEntries.map((entry) => evaluateRollEntry(entry, evalOpts));
+    const results = evaluateRollEntries(parsedEntries, evalOpts);
     return { triggered: true, mode: 'just-roll', results };
   } catch (err) {
     return {
       triggered: true,
       mode: 'just-roll',
       results: [],
-      error: err instanceof Error ? err.message : String(err),
+      error: rollErrorMessage(err),
     };
   }
+}
+
+export function rollErrorMessage(error: unknown): string {
+  return error instanceof RollError ? error.message : 'Unable to calculate this roll.';
 }

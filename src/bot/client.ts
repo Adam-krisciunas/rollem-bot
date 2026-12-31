@@ -2,6 +2,8 @@ import {
   Client,
   Events,
   GatewayIntentBits,
+  MessageFlags,
+  Options,
   Partials,
   REST,
   Routes,
@@ -15,6 +17,7 @@ import {
   type RoundingMode,
 } from '../engine/index.js';
 import { handleSlashCommand, slashCommands } from './commands.js';
+import { formatRollError, logFailure, NO_MENTIONS, RollLimiter } from './safety.js';
 
 export interface BotConfig {
   token: string;
@@ -72,7 +75,14 @@ export function createDiscordBot(config: BotConfig): Client {
       GatewayIntentBits.DirectMessages,
     ],
     partials: [Partials.Channel],
+    allowedMentions: NO_MENTIONS,
+    // Rolls only need the incoming message, never channel history.
+    makeCache: Options.cacheWithLimits({ ...Options.DefaultMakeCacheSettings, MessageManager: 0 }),
   });
+
+  const limiter = new RollLimiter();
+  client.on(Events.Error, (err) => logFailure('Discord client', err));
+  client.on(Events.ShardError, (err) => logFailure('Discord gateway', err));
 
   client.once(Events.ClientReady, async (readyClient) => {
     console.log(`[rollem-bot] Logged in as ${readyClient.user.tag} (${readyClient.user.id})`);
@@ -82,7 +92,7 @@ export function createDiscordBot(config: BotConfig): Client {
       try {
         await registerSlashCommands(config.token, appId, config.guildId);
       } catch (err) {
-        console.error('[rollem-bot] Failed to auto-register slash commands:', err);
+        logFailure('Slash command registration', err);
       }
     }
   });
@@ -90,61 +100,45 @@ export function createDiscordBot(config: BotConfig): Client {
   client.on(Events.InteractionCreate, async (interaction) => {
     if (!interaction.isChatInputCommand()) return;
     try {
-      await handleSlashCommand(interaction, {
-        defaultRounding: config.defaultRounding,
-        limits: config.limits,
-      });
-    } catch (err) {
-      console.error('[rollem-bot] Error handling slash command:', err);
-      const replyPayload = {
-        content: '⚠️ Something went wrong while processing that command.',
-        ephemeral: true,
-      };
-      if (interaction.replied || interaction.deferred) {
-        await interaction.followUp(replyPayload).catch(() => {});
-      } else {
-        await interaction.reply(replyPayload).catch(() => {});
+      if (limiter.isLimited(interaction.user.id)) {
+        await interaction.reply({
+          content: 'Please wait a few seconds before rolling again.',
+          allowedMentions: NO_MENTIONS,
+          flags: MessageFlags.Ephemeral,
+        });
+        return;
       }
+      limiter.record(interaction.user.id);
+      await handleSlashCommand(interaction, config);
+    } catch (err) {
+      logFailure('Slash command delivery', err);
     }
   });
 
   client.on(Events.MessageCreate, async (message: Message) => {
-    if (message.author.bot) return;
-    if (!message.content) return;
-
-    const customPrefix = getGuildCustomPrefix(message.guild);
-    const outcome = processDiscordMessage(
-      message.content,
-      {
-        botUserId: client.user?.id,
-        customPrefix,
-      },
-      {
-        rounding: config.defaultRounding,
-        limits: config.limits,
-      },
-    );
-
-    if (!outcome.triggered) return;
+    if (message.author.bot || message.webhookId || !message.content) return;
+    const userId = message.author.id;
+    if (limiter.isLimited(userId)) return;
 
     try {
-      if (outcome.error) {
-        await message.reply({
-          content: `⚠️ ${outcome.error}`,
-          allowedMentions: { repliedUser: false },
-        });
-        return;
-      }
+      const outcome = processDiscordMessage(
+        message.content,
+        { botUserId: client.user?.id, customPrefix: getGuildCustomPrefix(message.guild) },
+        { rounding: config.defaultRounding, limits: config.limits },
+      );
+      if (!outcome.triggered) return;
+      limiter.record(userId);
+      if (!outcome.error && outcome.results.length === 0) return;
 
-      if (outcome.results.length === 0) return;
-
-      const replyText = formatRollResults(outcome.results);
       await message.reply({
-        content: replyText,
-        allowedMentions: { repliedUser: false },
+        content: outcome.error
+          ? formatRollError(outcome.error)
+          : formatRollResults(outcome.results),
+        allowedMentions: NO_MENTIONS,
+        flags: MessageFlags.SuppressEmbeds,
       });
     } catch (err) {
-      console.error('[rollem-bot] Failed to reply to message:', err);
+      logFailure('Chat roll', err);
     }
   });
 

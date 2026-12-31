@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { logFailure } from './bot/safety.js';
 import { registerSlashCommands } from './bot/client.js';
 
 const token = process.env.DISCORD_TOKEN?.trim();
@@ -17,6 +18,6 @@ registerSlashCommands(token, clientId, guildId)
     console.log('[rollem-bot] Done.');
   })
   .catch((err) => {
-    console.error('[rollem-bot] Command registration failed:', err);
+    logFailure('Command registration', err);
     process.exit(1);
   });

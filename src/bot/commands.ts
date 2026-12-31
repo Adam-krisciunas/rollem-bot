@@ -1,14 +1,18 @@
 import {
   EmbedBuilder,
+  MessageFlags,
   SlashCommandBuilder,
   type ChatInputCommandInteraction,
 } from 'discord.js';
 import {
+  MAX_INPUT_LENGTH,
   evaluateRollText,
+  rollErrorMessage,
   formatRollResults,
   type EngineLimits,
   type RoundingMode,
 } from '../engine/index.js';
+import { formatRollError, NO_MENTIONS } from './safety.js';
 
 export const slashCommands = [
   new SlashCommandBuilder()
@@ -18,6 +22,7 @@ export const slashCommands = [
       opt
         .setName('expression')
         .setDescription('Dice expression (e.g. 2d20+5, 4d6**2, 6#4d6d1, 1d20+5 hit; 2d6+3 dmg)')
+        .setMaxLength(MAX_INPUT_LENGTH)
         .setRequired(true),
     )
     .addStringOption((opt) =>
@@ -97,34 +102,40 @@ export async function handleSlashCommand(
         },
       );
 
-    await interaction.reply({ embeds: [embed], ephemeral: true });
+    await interaction.reply({
+      embeds: [embed],
+      flags: MessageFlags.Ephemeral,
+      allowedMentions: NO_MENTIONS,
+    });
     return;
   }
 
   if (interaction.commandName === 'roll') {
     const expression = interaction.options.getString('expression', true);
+    const selected = interaction.options.getString('rounding');
     const rounding =
-      (interaction.options.getString('rounding') as RoundingMode | null) ??
-      config.defaultRounding;
-    const isPrivate = interaction.options.getBoolean('private') ?? false;
-
+      selected === 'floor' || selected === 'ceil' || selected === 'round' || selected === 'exact'
+        ? selected
+        : config.defaultRounding;
+    let isPrivate = interaction.options.getBoolean('private') ?? false;
+    let content: string;
     try {
-      const results = evaluateRollText(expression, {
-        rounding,
-        limits: config.limits,
-      });
-      const formatted = formatRollResults(results);
+      const results = evaluateRollText(expression, { rounding, limits: config.limits });
       const roundingNote = rounding !== 'exact' ? `\n*Rounding: ${rounding}*` : '';
-      await interaction.reply({
-        content: `${formatted}${roundingNote}`,
-        ephemeral: isPrivate,
-      });
+      content = formatRollResults(results) + roundingNote;
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      await interaction.reply({
-        content: `⚠️ Could not roll \`${expression}\`: ${message}`,
-        ephemeral: true,
-      });
+      content = formatRollError(rollErrorMessage(err));
+      isPrivate = true;
     }
+
+    // A failed transport may already have acknowledged this interaction.
+    // Keep the single delivery attempt outside the roll error handler.
+    await interaction.reply({
+      content,
+      allowedMentions: NO_MENTIONS,
+      flags: isPrivate
+        ? [MessageFlags.Ephemeral, MessageFlags.SuppressEmbeds]
+        : MessageFlags.SuppressEmbeds,
+    });
   }
 }

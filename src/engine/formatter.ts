@@ -3,9 +3,17 @@ import type { RollEntryResult, SingleRollResult } from './types.js';
 
 const DISCORD_MAX_LENGTH = 1950;
 
+/** Keep user-provided labels, headers and error fragments on one literal line. */
+export function escapeRollText(value: string): string {
+  return value
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g, ' ')
+    .replace(/[\\`*_~|<>\[\]]/g, '\\$&')
+    .replace(/@/g, '@\u200b');
+}
+
 function formatSingleLine(result: SingleRollResult, includeLabel: boolean): string {
   const totalStr = `\` ${formatNumber(result.total)} \``;
-  const labelPrefix = includeLabel && result.label ? `'${result.label}', ` : '';
+  const labelPrefix = includeLabel && result.label ? `'${escapeRollText(result.label)}', ` : '';
 
   if (result.comparison) {
     const badge = result.comparison.passed ? '✅ Pass' : '❌ Fail';
@@ -43,8 +51,8 @@ export function formatRollResults(
     if (entry.repeat === 1) {
       sections.push(formatSingleLine(entry.results[0], true));
     } else {
-      const headerLabel = entry.label ? ` — *${entry.label}*` : '';
-      const lines: string[] = [`**${entry.rawExpression}**${headerLabel}`];
+      const headerLabel = entry.label ? ` — *${escapeRollText(entry.label)}*` : '';
+      const lines: string[] = [`**${escapeRollText(entry.rawExpression)}**${headerLabel}`];
       for (const r of entry.results) {
         lines.push(`• ${formatSingleLine(r, false)}`);
       }

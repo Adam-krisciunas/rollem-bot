@@ -1,11 +1,15 @@
 export type RoundingMode = 'exact' | 'floor' | 'round' | 'ceil';
 
+export const MAX_INPUT_LENGTH = 2_000;
+
 export interface EngineLimits {
   maxDicePerRoll: number;
   maxDieSides: number;
   maxRepeats: number;
   maxRollsPerMessage: number;
   maxExplosions: number;
+  /** Expression nodes, die draws and per-die transformations across a message. */
+  maxWorkPerMessage: number;
 }
 
 export const DEFAULT_LIMITS: EngineLimits = {
@@ -14,6 +18,7 @@ export const DEFAULT_LIMITS: EngineLimits = {
   maxRepeats: 30,
   maxRollsPerMessage: 20,
   maxExplosions: 100,
+  maxWorkPerMessage: 10_000,
 };
 
 export interface RandomSource {

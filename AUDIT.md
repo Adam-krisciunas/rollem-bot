@@ -4,6 +4,8 @@ Reviewed [31279ac](https://github.com/Adam-krisciunas/rollem-bot/commit/31279acd
 
 **Branch follow-up** — Exact arithmetic and repeat headers have since been fixed on this branch. Regression tests cover the three arithmetic examples below, comparisons close to a target, per-die math, repeated totals and mixed d20 bonuses. Production rolls still use Node's `crypto.randomInt`.
 
+**Security follow-up** — The bot now limits requests per user and work per message, checks whole bonus batches, suppresses mentions and link previews, bounds error messages, and omits request bodies and tokens from error logs. The container runs as a non-root user. Readiness tracks the Discord connection. The setup guide documents the required intent. The original findings below remain a record of the reviewed revision.
+
 **First priority** is to make the numeric result, displayed total and pass/fail agree. Valid commands can produce incorrect outcomes even though all 20 existing tests pass.
 
 ## How the bot works

@@ -1,5 +1,6 @@
 import { tokenize, type Token, type TokenType } from './lexer.js';
 import {
+  MAX_INPUT_LENGTH,
   RollError,
   type AroKind,
   type BuiltinFunctionName,
@@ -10,7 +11,7 @@ import {
   type ParsedRollEntry,
 } from './types.js';
 
-const FUNCTION_ALIASES: Record<string, BuiltinFunctionName> = {
+const FUNCTION_ALIASES = new Map<string, BuiltinFunctionName>(Object.entries({
   floor: 'floor',
   fl: 'floor',
   ceil: 'ceil',
@@ -19,7 +20,7 @@ const FUNCTION_ALIASES: Record<string, BuiltinFunctionName> = {
   rd: 'round',
   min: 'min',
   max: 'max',
-};
+} as const));
 
 function parseDiceToken(raw: string): DiceNode {
   const baseMatch = /^(\d*)[dD](\d+|[fF]|%)/.exec(raw);
@@ -308,7 +309,7 @@ class Parser {
       return true;
     }
     if (tok.type === 'IDENT') {
-      const fnName = FUNCTION_ALIASES[tok.value.toLowerCase()];
+      const fnName = FUNCTION_ALIASES.get(tok.value.toLowerCase());
       return Boolean(fnName && this.peek(1).type === 'LPAREN');
     }
     return false;
@@ -337,7 +338,7 @@ class Parser {
     }
 
     if (tok.type === 'IDENT') {
-      const fnName = FUNCTION_ALIASES[tok.value.toLowerCase()];
+      const fnName = FUNCTION_ALIASES.get(tok.value.toLowerCase());
       if (fnName && this.peek(1).type === 'LPAREN') {
         this.consume(); // ident
         this.consume(); // (
@@ -433,6 +434,9 @@ function cleanLabel(rawLabel: string): string | undefined {
  * - `(1d8 + 3) * 1.5`
  */
 export function parseRollEntry(input: string, options?: { allowLabel?: boolean }): ParsedRollEntry {
+  if (input.length > MAX_INPUT_LENGTH) {
+    throw new RollError(`Roll input exceeds ${MAX_INPUT_LENGTH} characters.`);
+  }
   const allowLabel = options?.allowLabel ?? true;
   const trimmed = input.trim();
   if (!trimmed) {
@@ -448,6 +452,17 @@ export function parseRollEntry(input: string, options?: { allowLabel?: boolean }
   }
 
   const { tokens } = tokenize(rest);
+  // Bound both recursive parsing and the subsequent expression tree walk.
+  if (tokens.length > 257) throw new RollError('Use at most 256 tokens per expression.');
+  let depth = 0;
+  for (const token of tokens) {
+    if (token.type === 'LPAREN') depth++;
+    if (token.type === 'RPAREN') depth--;
+    if (depth > 32) throw new RollError('Use at most 32 levels of parentheses.');
+    if (token.type === 'NUMBER' && token.value.length > 64) {
+      throw new RollError('Use at most 64 characters per number.');
+    }
+  }
   const parser = new Parser(tokens);
   const expr = parser.parseComparison();
 

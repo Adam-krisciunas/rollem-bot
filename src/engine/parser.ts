@@ -483,13 +483,14 @@ export function parseRollEntry(input: string, options?: { allowLabel?: boolean }
     label = cleanLabel(rest.slice(nextTok.start));
   }
 
-  const rawExpression = rest.slice(0, exprEnd).trim();
+  // Keep the separator in "3x 1d20" so the displayed header can be rolled again.
+  const rawExpression = trimmed.slice(0, trimmed.length - rest.length + exprEnd).trim();
   return {
     repeat,
     repeatSyntax,
     expr,
     label,
-    rawExpression: repeat > 1 ? `${repeat}${repeatSyntax ?? '#'}${rawExpression}` : rawExpression,
+    rawExpression,
     containsDice: exprContainsDice(expr),
   };
 }

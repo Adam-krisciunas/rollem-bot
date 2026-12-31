@@ -1,6 +1,8 @@
 # Rollem-Bot audit
 
-Reviewed [31279ac](https://github.com/Adam-krisciunas/rollem-bot/commit/31279acda5f07fb73a75b218527a44025e33401e) on 31 December 2026. This branch contains a review only. No application changes are included.
+Reviewed [31279ac](https://github.com/Adam-krisciunas/rollem-bot/commit/31279acda5f07fb73a75b218527a44025e33401e) on 31 December 2026. Findings and coverage below describe that revision.
+
+**Branch follow-up** — Exact arithmetic and repeat headers have since been fixed on this branch. Regression tests cover the three arithmetic examples below, comparisons close to a target, per-die math, repeated totals and mixed d20 bonuses. Production rolls still use Node's `crypto.randomInt`.
 
 **First priority** is to make the numeric result, displayed total and pass/fail agree. Valid commands can produce incorrect outcomes even though all 20 existing tests pass.
 

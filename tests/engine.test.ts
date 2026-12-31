@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createSequenceRng,
+  cryptoRng,
   evaluateRollEntry,
   evaluateRollText,
   formatRollResults,
@@ -10,6 +11,23 @@ import {
 } from '../src/engine/index.js';
 
 describe('Rollem V1 core dice syntax', () => {
+  it('draws each unseeded face from the production RNG with inclusive bounds', (t) => {
+    const draw = t.mock.method(cryptoRng, 'nextInt');
+    const rolls = evaluateRollText('3#1d20+10; 1d20+8; dF; d%');
+    const calls = draw.mock.calls;
+    assert.deepEqual(calls.map((c) => c.arguments), [
+      [1, 20], [1, 20], [1, 20], [1, 20], [-1, 1], [1, 100],
+    ]);
+    const totals = rolls.flatMap((entry) => entry.results.map((r) => r.total));
+    const bonuses = [10, 10, 10, 8, 0, 0];
+    for (const [i, call] of calls.entries()) {
+      const [min, max] = call.arguments;
+      const face = call.result;
+      assert.ok(face !== undefined && Number.isInteger(face) && face >= min && face <= max);
+      assert.equal(totals[i], face + bonuses[i]);
+    }
+  });
+
   it('rolls standard XdY and dY dice', () => {
     const rng = createSequenceRng([4, 2, 6, 1]);
     const [res] = evaluateRollText('4d6', { rng });
@@ -107,6 +125,50 @@ describe('Rollem V1 core dice syntax', () => {
 });
 
 describe('Multiplication, division, per-die operators, and rounding', () => {
+  it('keeps fractions exact until floor, ceil, round or comparison', () => {
+    const results = evaluateRollText(
+      'floor(1 / 3 * 3); ceil(1 / 7 * 7); round(1 / 6 * 3); 1d1 / 3 * 3 >= 1',
+    );
+    assert.deepEqual(results.map((r) => r.results[0].total), [1, 1, 1, 1]);
+    assert.equal(results[3].results[0].comparison?.passed, true);
+    assert.match(formatRollResults(results), /✅ Pass/);
+    assert.equal(evaluateRollText('round(-1.5)')[0].results[0].total, -1);
+  });
+
+  it('keeps close but distinct decimals on the correct side of the boundary', () => {
+    const results = evaluateRollText(
+      '0.1 + 0.2 = 0.3; 0.99999999999 >= 1; 1.00000000001 <= 1; 0.9999999999 = 1; ' +
+      '-1 / 3 * 3 < -1; -1 / 7 * 7 > -1',
+    );
+    assert.deepEqual(
+      results.map((r) => r.results[0].comparison?.passed),
+      [true, false, false, false, false, false],
+    );
+    assert.match(formatRollResults(results), /0\.99999999999/);
+    assert.equal(evaluateRollText('floor(0.99999999999)')[0].results[0].total, 0);
+    assert.equal(evaluateRollText('ceil(1.00000000001)')[0].results[0].total, 2);
+    assert.throws(() => evaluateRollText('0.99999999999999999 >= 1'), /too precise/);
+  });
+
+  it('uses exact per-die values for thresholds, sums and repeated results', () => {
+    const [pool, kept, repeats] = evaluateRollText(
+      '3d1 // 3 ** 3 >> 1; 4d1d1 // 3; 3#1d1 / 3 >= 1 / 3',
+    );
+    assert.equal(pool.results[0].total, 3);
+    assert.equal(kept.results[0].total, 1);
+    assert.equal(repeats.summary?.sum, 1);
+    assert.equal(repeats.summary?.passes, 3);
+    assert.match(formatRollResults([repeats]), /Avg: ≈0\.33/);
+  });
+
+  it('still rounds each multiply and divide when a rounding mode is explicitly selected', () => {
+    const [a, b] = evaluateRollText('5 / 2 * 2; 2d1 // 3 ** 3', { rounding: 'floor' });
+    assert.equal(a.results[0].total, 4);
+    assert.equal(b.results[0].total, 0);
+    assert.equal(evaluateRollText('0.29 * 100', { rounding: 'floor' })[0].results[0].total, 29);
+    assert.throws(() => evaluateRollText('1 / (0.1 + 0.2 - 0.3)'), RollError);
+  });
+
   it('supports standard multiplication (* and ×) and division with decimals', () => {
     const [mul] = evaluateRollText('2d6 * 2', { rng: createSequenceRng([4, 5]) });
     assert.equal(mul.results[0].total, 18);
@@ -176,6 +238,8 @@ describe('Multiplication, division, per-die operators, and rounding', () => {
   it('rejects division by zero and per-die ops on plain numbers', () => {
     assert.throws(() => evaluateRollText('2d6 / 0'), RollError);
     assert.throws(() => evaluateRollText('2d6 // 0'), RollError);
+    assert.throws(() => evaluateRollText('0d6 // 0'), /Division by zero/);
+    assert.throws(() => evaluateRollText('2d6d2 // 0'), /Division by zero/);
     assert.throws(() => evaluateRollText('5 ** 2'), RollError);
   });
 });
@@ -197,6 +261,8 @@ describe('Multiple-roll syntaxes & labels', () => {
     });
     assert.equal(xSpace.repeat, 3);
     assert.equal(xSpace.label, 'goblin attacks');
+    assert.equal(xSpace.rawExpression, '3x 1d20+5');
+    assert.equal(parseRollEntry(xSpace.rawExpression).repeat, 3);
     assert.deepEqual(
       xSpace.results.map((r) => r.total),
       [15, 20, 7],
@@ -208,6 +274,7 @@ describe('Multiple-roll syntaxes & labels', () => {
       rng: createSequenceRng([3, 4, 5, 6]),
     });
     assert.equal(xParen.repeat, 2);
+    assert.equal(xParen.rawExpression, '2x(2d6 * 2)');
     assert.equal(xParen.label, 'crits');
     assert.deepEqual(
       xParen.results.map((r) => r.total),

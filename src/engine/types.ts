@@ -140,11 +140,11 @@ export interface ParsedRollEntry {
 // Evaluation Results
 // ---------------------------------------------------------------------------
 
-export interface DieTerm {
+export interface DieTerm<T = number> {
   /** Original face rolled (before per-die math). */
   rawValue: number;
   /** Effective value after any per-die math (++, --, **, //). */
-  value: number;
+  value: T;
   sides: number;
   isFate: boolean;
   dropped: boolean;
@@ -163,11 +163,11 @@ export interface ComparisonOutcome {
   rightTotal: number;
 }
 
-export interface EvalValue {
-  total: number;
+export interface EvalValue<T = number> {
+  total: T;
   rendered: string;
   /** Present when this value represents a dice pool (so ++/--/**/// and <</>> can inspect individual dice). */
-  dice?: DieTerm[];
+  dice?: DieTerm<T>[];
   comparison?: ComparisonOutcome;
 }
 

@@ -57,6 +57,10 @@ Modifies **each individual die** in the pool before summing (and can be chained 
 - `4d6 ** 2 >> 8` — double each die, then count how many are `>= 8`
 
 ### Rounding & Helper Functions
+In `exact` mode the engine keeps fractions through calculations and comparisons. For example, `1d1 / 3 * 3 >= 1` passes. A leading `≈` marks a shortened decimal in the reply. If a value is too precise to display without changing it to a different integer, the bot reports a precision error.
+
+Choosing `floor`, `ceil` or `round` applies that mode after **each** multiplication or division, including per-die operations. To round only the final result, use `exact` mode with a helper.
+
 - `floor(expr)` / `fl(expr)` — round down (e.g. `floor((1d8 + 3) * 1.5)`)
 - `ceil(expr)` / `cl(expr)` — round up (e.g. `ceil(1d10 / 2)`)
 - `round(expr)` / `rd(expr)` — round to nearest integer
@@ -77,6 +81,8 @@ Evaluates the same roll `N` times and prints a summary (`Total`, `Avg`, `Range`,
 
 ### Multiple Separate Rolls in One Command (`;` or `,`)
 Roll different expressions together in a single message, each with its own label (or even its own repeat count!):
+- `3#1d20+10; 1d20+8` — four separate checks, the first three at +10 and the last at +8
+- `3d20+10; 1d20+8` — two results, with the first three dice summed and +10 added once
 - `1d20+5 attack; 2d6+3 damage`
 - `1d20+7 to hit, 1d8+4 slashing, 1d6 fire`
 - `2x 1d20+5 attacks; 2x(1d8+3) damage`

@@ -1,7 +1,9 @@
+import Fraction from 'fraction.js';
 import { cryptoRng } from './rng.js';
 import {
   DEFAULT_LIMITS,
   RollError,
+  type BinaryNode,
   type BurningWheelNode,
   type ComparisonOp,
   type DiceNode,
@@ -11,6 +13,7 @@ import {
   type EvalValue,
   type ExprNode,
   type ParsedRollEntry,
+  type PerDieNode,
   type RandomSource,
   type RollEntryResult,
   type RoundingMode,
@@ -29,45 +32,64 @@ const BURNING_WHEEL_THRESHOLDS: Record<'B' | 'G' | 'W', number> = {
   W: 2,
 };
 
-/** Cleans IEEE-754 noise (e.g. 3.3000000000000003 -> 3.3). */
+/** Validate the public numeric result without rounding intermediate values. */
 export function cleanFloat(n: number): number {
   if (!Number.isFinite(n)) {
     throw new RollError('Result is not a finite number');
   }
-  const rounded = Number(n.toFixed(10));
-  return Object.is(rounded, -0) ? 0 : rounded;
+  return Object.is(n, -0) ? 0 : n;
 }
 
 export function applyRounding(value: number, mode: RoundingMode): number {
-  const cleaned = cleanFloat(value);
-  switch (mode) {
-    case 'floor':
-      return Math.floor(cleaned);
-    case 'ceil':
-      return Math.ceil(cleaned);
-    case 'round':
-      return Math.round(cleaned);
-    case 'exact':
-      return cleaned;
-  }
+  return cleanFloat(mode === 'exact' ? value : Math[mode](value));
 }
 
-export function formatNumber(n: number): string {
-  const cleaned = cleanFloat(n);
-  if (Number.isInteger(cleaned)) {
-    return String(cleaned);
+function numericResult(value: Fraction): number {
+  const result = cleanFloat(value.valueOf());
+  // The public result is a JS number. Never turn a distinct fraction into
+  // an integer (e.g. one just below a target) when converting for display.
+  if (Number.isInteger(result) && !value.equals(result)) {
+    throw new RollError('Result is too precise to display as a number');
   }
-  // Display up to 2 decimal places for neatness unless exact needs up to 4
-  const fixed = Number(cleaned.toFixed(4));
-  return String(fixed);
+  return result;
 }
 
-function formatDieFace(die: DieTerm): string {
+// Keep fractions through the whole expression, including per-die chains.
+// Only the configured multiply/divide modes and explicit helpers round.
+function operation(
+  op: BinaryNode['op'] | PerDieNode['op'],
+  right: Fraction,
+  mode: RoundingMode,
+): (left: Fraction) => Fraction {
+  if (op === '+' || op === '++') return (left) => left.add(right);
+  if (op === '-' || op === '--') return (left) => left.sub(right);
+
+  // Validate once, even for an empty pool or a pool with every die dropped.
+  const divide = op === '/' || op === '//';
+  if (divide && right.equals(0)) {
+    throw new RollError(op === '//' ? 'Division by zero in per-die division' : 'Division by zero');
+  }
+  return (left) => {
+    const result = divide ? left.div(right) : left.mul(right);
+    return mode === 'exact' ? result : result[mode]();
+  };
+}
+
+export function formatNumber(n: number, decimalPlaces = 4): string {
+  const value = cleanFloat(n);
+  if (Number.isInteger(value)) return String(value);
+  const compact = Number(value.toFixed(decimalPlaces));
+  // Don't display a near miss as the exact integer target.
+  if (Number.isInteger(compact)) return String(value);
+  return compact === value ? String(value) : `≈${compact}`;
+}
+
+function formatDieFace(die: DieTerm<number | Fraction>): string {
   let text: string;
   if (die.isFate && !die.modified) {
-    text = die.value > 0 ? '+' : die.value < 0 ? '-' : '0';
+    text = die.rawValue > 0 ? '+' : die.rawValue < 0 ? '-' : '0';
   } else {
-    text = formatNumber(die.value);
+    text = formatNumber(typeof die.value === 'number' ? die.value : numericResult(die.value));
   }
 
   if (die.exploded) {
@@ -85,14 +107,15 @@ function formatDieFace(die: DieTerm): string {
   return text;
 }
 
-export function formatDicePool(dice: DieTerm[], noSort: boolean): string {
+export function formatDicePool(dice: DieTerm<number | Fraction>[], noSort: boolean): string {
   if (dice.length === 0) {
     return '[]';
   }
   const ordered = noSort
     ? dice
     : [...dice].sort((a, b) => {
-        if (b.value !== a.value) return b.value - a.value;
+        const diff = Number(b.value) - Number(a.value);
+        if (diff) return diff;
         return Number(a.dropped) - Number(b.dropped);
       });
   return `[${ordered.map(formatDieFace).join(', ')}]`;
@@ -104,7 +127,7 @@ function makeDieTerm(
   isFate: boolean,
   exploded: boolean,
   critRange?: number,
-): DieTerm {
+): DieTerm<Fraction> {
   const maxFace = isFate ? 1 : sides;
   const minFace = isFate ? -1 : 1;
   const isCrit = critRange !== undefined ? rawValue >= critRange : false;
@@ -112,7 +135,7 @@ function makeDieTerm(
   const isMin = critRange === undefined && sides > 1 && rawValue === minFace;
   return {
     rawValue,
-    value: rawValue,
+    value: new Fraction(rawValue),
     sides,
     isFate,
     dropped: false,
@@ -131,7 +154,7 @@ function rollSingleFace(sides: number, isFate: boolean, rng: RandomSource): numb
   return rng.nextInt(1, sides);
 }
 
-function evaluateDiceNode(node: DiceNode, ctx: RuntimeContext): EvalValue {
+function evaluateDiceNode(node: DiceNode, ctx: RuntimeContext): EvalValue<Fraction> {
   const { count, sides, isFate, explode, aro, keepDrop, critRange, noSort } = node;
 
   if (count < 0 || count > ctx.limits.maxDicePerRoll) {
@@ -146,10 +169,10 @@ function evaluateDiceNode(node: DiceNode, ctx: RuntimeContext): EvalValue {
   }
 
   if (count === 0) {
-    return { total: 0, rendered: '[]', dice: [] };
+    return { total: new Fraction(0), rendered: '[]', dice: [] };
   }
 
-  const dice: DieTerm[] = [];
+  const dice: DieTerm<Fraction>[] = [];
 
   if (explode) {
     const threshold = explode.threshold ?? (isFate ? 1 : sides);
@@ -194,7 +217,7 @@ function evaluateDiceNode(node: DiceNode, ctx: RuntimeContext): EvalValue {
     let extraRolls = 0;
     let keepRolling = true;
     while (keepRolling) {
-      const batch: DieTerm[] = [];
+      const batch: DieTerm<Fraction>[] = [];
       for (let i = 0; i < count; i += 1) {
         const face = rollSingleFace(sides, isFate, ctx.rng);
         batch.push(makeDieTerm(face, sides, isFate, false, critRange));
@@ -226,7 +249,7 @@ function evaluateDiceNode(node: DiceNode, ctx: RuntimeContext): EvalValue {
     if (n < 0) {
       throw new RollError(`Keep/drop count must be non-negative (got ${n})`);
     }
-    const indexed = dice.map((d, idx) => ({ idx, value: d.value }));
+    const indexed = dice.map((d, idx) => ({ idx, value: d.rawValue }));
 
     if (keepDrop.kind === 'dl') {
       indexed.sort((a, b) => a.value - b.value || a.idx - b.idx);
@@ -256,22 +279,20 @@ function evaluateDiceNode(node: DiceNode, ctx: RuntimeContext): EvalValue {
   }
 
   const orderedDice =
-    noSort || Boolean(aro)
+    noSort || aro
       ? dice
-      : [...dice].sort((a, b) => {
-          if (b.value !== a.value) return b.value - a.value;
-          return Number(a.dropped) - Number(b.dropped);
-        });
+      : [...dice].sort((a, b) => b.rawValue - a.rawValue || Number(a.dropped) - Number(b.dropped));
 
-  const total = cleanFloat(
-    orderedDice.reduce((sum, d) => (d.dropped ? sum : sum + d.value), 0),
+  // Raw faces are small integers, so only the total needs conversion here.
+  const total = new Fraction(
+    orderedDice.reduce((sum, d) => (d.dropped ? sum : sum + d.rawValue), 0),
   );
   const rendered = formatDicePool(orderedDice, true);
 
   return { total, rendered, dice: orderedDice };
 }
 
-function evaluateBurningWheel(node: BurningWheelNode, ctx: RuntimeContext): EvalValue {
+function evaluateBurningWheel(node: BurningWheelNode, ctx: RuntimeContext): EvalValue<Fraction> {
   const threshold = BURNING_WHEEL_THRESHOLDS[node.shade];
   const diceNode: DiceNode = {
     type: 'dice',
@@ -284,34 +305,34 @@ function evaluateBurningWheel(node: BurningWheelNode, ctx: RuntimeContext): Eval
   };
   const pool = evaluateDiceNode(diceNode, ctx);
   const kept = (pool.dice ?? []).filter((d) => !d.dropped);
-  const successes = kept.filter((d) => d.value >= threshold).length;
+  const successes = kept.filter((d) => d.rawValue >= threshold).length;
   return {
-    total: successes,
+    total: new Fraction(successes),
     rendered: `${pool.rendered} >> ${threshold}`,
   };
 }
 
-function compareValues(op: ComparisonOp, left: number, right: number): boolean {
+function compareValues(op: ComparisonOp, left: Fraction, right: Fraction): boolean {
   switch (op) {
     case '<':
-      return left < right;
+      return left.lt(right);
     case '<=':
-      return left <= right;
+      return left.lte(right);
     case '>':
-      return left > right;
+      return left.gt(right);
     case '>=':
-      return left >= right;
+      return left.gte(right);
     case '=':
-      return Math.abs(left - right) < 1e-9;
+      return left.equals(right);
   }
 }
 
-function evaluateExpr(node: ExprNode, ctx: RuntimeContext): EvalValue {
+function evaluateExpr(node: ExprNode, ctx: RuntimeContext): EvalValue<Fraction> {
   switch (node.type) {
     case 'number':
       return {
-        total: cleanFloat(node.value),
-        rendered: formatNumber(node.value),
+        total: new Fraction(node.raw),
+        rendered: node.raw,
       };
 
     case 'dice':
@@ -331,7 +352,7 @@ function evaluateExpr(node: ExprNode, ctx: RuntimeContext): EvalValue {
 
     case 'unary': {
       const operand = evaluateExpr(node.operand, ctx);
-      const total = node.op === '-' ? cleanFloat(-operand.total) : operand.total;
+      const total = node.op === '-' ? operand.total.neg() : operand.total;
       const rendered = node.op === '-' ? `-${operand.rendered}` : operand.rendered;
       return { total, rendered };
     }
@@ -342,38 +363,19 @@ function evaluateExpr(node: ExprNode, ctx: RuntimeContext): EvalValue {
       if (!left.dice) {
         throw new RollError(`Per-die operator '${node.op}' must be applied to a dice pool`);
       }
-      if (node.op === '//' && right.total === 0) {
-        throw new RollError('Division by zero in per-die division');
-      }
-
-      const modifiedDice: DieTerm[] = left.dice.map((die) => {
-        if (die.dropped) {
-          return { ...die };
-        }
-        let nextVal: number;
-        switch (node.op) {
-          case '++':
-            nextVal = cleanFloat(die.value + right.total);
-            break;
-          case '--':
-            nextVal = cleanFloat(die.value - right.total);
-            break;
-          case '**':
-            nextVal = applyRounding(die.value * right.total, ctx.rounding);
-            break;
-          case '//':
-            nextVal = applyRounding(die.value / right.total, ctx.rounding);
-            break;
-        }
+      const modify = operation(node.op, right.total, ctx.rounding);
+      const modifiedDice = left.dice.map((die) => {
+        if (die.dropped) return die;
         return {
           ...die,
-          value: nextVal,
+          value: modify(die.value),
           modified: true,
         };
       });
 
-      const total = cleanFloat(
-        modifiedDice.reduce((sum, d) => (d.dropped ? sum : sum + d.value), 0),
+      const total = modifiedDice.reduce(
+        (sum, die) => (die.dropped ? sum : sum.add(die.value)),
+        new Fraction(0),
       );
       const rendered = `${left.rendered} ${node.op} ${right.rendered} → ${formatDicePool(modifiedDice, true)}`;
       return {
@@ -390,10 +392,10 @@ function evaluateExpr(node: ExprNode, ctx: RuntimeContext): EvalValue {
         ? left.dice.filter((d) => !d.dropped).map((d) => d.value)
         : [left.total];
       const count = values.filter((v) =>
-        node.op === '<<' ? v <= right.total : v >= right.total,
+        node.op === '<<' ? v.lte(right.total) : v.gte(right.total),
       ).length;
       return {
-        total: count,
+        total: new Fraction(count),
         rendered: `${left.rendered} ${node.op} ${right.rendered}`,
       };
     }
@@ -401,26 +403,8 @@ function evaluateExpr(node: ExprNode, ctx: RuntimeContext): EvalValue {
     case 'binary': {
       const left = evaluateExpr(node.left, ctx);
       const right = evaluateExpr(node.right, ctx);
-      let total: number;
-      let displayOp: string = node.op;
-      switch (node.op) {
-        case '+':
-          total = cleanFloat(left.total + right.total);
-          break;
-        case '-':
-          total = cleanFloat(left.total - right.total);
-          break;
-        case '*':
-          total = applyRounding(left.total * right.total, ctx.rounding);
-          displayOp = '×';
-          break;
-        case '/':
-          if (right.total === 0) {
-            throw new RollError('Division by zero');
-          }
-          total = applyRounding(left.total / right.total, ctx.rounding);
-          break;
-      }
+      const total = operation(node.op, right.total, ctx.rounding)(left.total);
+      const displayOp = node.op === '*' ? '×' : node.op;
       return {
         total,
         rendered: `${left.rendered} ${displayOp} ${right.rendered}`,
@@ -430,26 +414,22 @@ function evaluateExpr(node: ExprNode, ctx: RuntimeContext): EvalValue {
     case 'function_call': {
       const evalArgs = node.args.map((arg) => evaluateExpr(arg, ctx));
       const argTotals = evalArgs.map((a) => a.total);
-      let total: number;
+      let total: Fraction;
       switch (node.name) {
         case 'floor':
-          total = Math.floor(argTotals[0]);
-          break;
         case 'ceil':
-          total = Math.ceil(argTotals[0]);
-          break;
         case 'round':
-          total = Math.round(argTotals[0]);
+          total = argTotals[0][node.name]();
           break;
         case 'min':
-          total = Math.min(...argTotals);
+          total = argTotals.reduce((a, b) => (a.lt(b) ? a : b));
           break;
         case 'max':
-          total = Math.max(...argTotals);
+          total = argTotals.reduce((a, b) => (a.gt(b) ? a : b));
           break;
       }
       return {
-        total: cleanFloat(total),
+        total,
         rendered: `${node.name}(${evalArgs.map((a) => a.rendered).join(', ')})`,
       };
     }
@@ -464,8 +444,8 @@ function evaluateExpr(node: ExprNode, ctx: RuntimeContext): EvalValue {
         comparison: {
           op: node.op,
           passed,
-          leftTotal: left.total,
-          rightTotal: right.total,
+          leftTotal: numericResult(left.total),
+          rightTotal: numericResult(right.total),
         },
       };
     }
@@ -493,10 +473,12 @@ export function evaluateRollEntry(
   }
 
   const results: SingleRollResult[] = [];
+  let sum = new Fraction(0);
   for (let i = 0; i < entry.repeat; i += 1) {
     const val = evaluateExpr(entry.expr, ctx);
+    if (entry.repeat > 1) sum = sum.add(val.total);
     results.push({
-      total: val.total,
+      total: numericResult(val.total),
       rendered: val.rendered,
       comparison: val.comparison,
       label: entry.label,
@@ -507,14 +489,12 @@ export function evaluateRollEntry(
   let summary: RollEntryResult['summary'];
   if (entry.repeat > 1) {
     const totals = results.map((r) => r.total);
-    const sum = cleanFloat(totals.reduce((acc, v) => acc + v, 0));
-    const average = cleanFloat(sum / totals.length);
     const min = Math.min(...totals);
     const max = Math.max(...totals);
     const hasComparisons = results.every((r) => r.comparison !== undefined);
     summary = {
-      sum,
-      average,
+      sum: numericResult(sum),
+      average: numericResult(sum.div(entry.repeat)),
       min,
       max,
       passes: hasComparisons

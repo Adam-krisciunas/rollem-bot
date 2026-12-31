@@ -52,7 +52,7 @@ export function formatRollResults(
         const s = entry.summary;
         const passPart =
           s.passes !== undefined ? ` • Passes: **${s.passes}/${entry.repeat}**` : '';
-        const avgDisplay = formatNumber(Number(s.average.toFixed(2)));
+        const avgDisplay = formatNumber(s.average, 2);
         lines.push(
           `*Total: **${formatNumber(s.sum)}** • Avg: ${avgDisplay} • Range: ${formatNumber(s.min)}–${formatNumber(s.max)}${passPart}*`,
         );

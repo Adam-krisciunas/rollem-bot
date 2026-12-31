@@ -3,6 +3,17 @@ import assert from 'node:assert/strict';
 import { createSequenceRng, processDiscordMessage } from '../src/engine/index.js';
 
 describe('Discord message trigger parsing (Rollem behavior)', () => {
+  it('rolls three separate attacks and a fourth with a different bonus', () => {
+    const result = processDiscordMessage('3#1d20+10; 1d20+8', {}, {
+      rng: createSequenceRng([1, 20, 12, 7]),
+    });
+    assert.equal(result.mode, 'just-roll');
+    assert.deepEqual(
+      result.results.map((entry) => entry.results.map((r) => r.total)),
+      [[11, 30, 22], [15]],
+    );
+  });
+
   it('triggers bare just-roll messages with labels and multi-roll lists', () => {
     const single = processDiscordMessage(
       '2d20+5 perception check',

@@ -12,6 +12,7 @@ import { RollLimiter } from '../src/bot/safety.js';
 import {
   MAX_INPUT_LENGTH,
   createSequenceRng,
+  cryptoRng,
   evaluateRollText,
   processDiscordMessage,
   RollError,
@@ -38,6 +39,7 @@ function offlineBot(t: TestContext) {
     slash: (expression: string, options: { private?: boolean; fail?: boolean; command?: string } = {}) =>
       slashHandler({
         user: { id: 'alice' },
+        channelId: 'tavern',
         commandName: options.command ?? 'roll',
         isChatInputCommand: () => true,
         options: {
@@ -57,13 +59,55 @@ function offlineBot(t: TestContext) {
         },
       }),
     chat: (content: string, id = 'alice') => messageHandler({
-      content, guild: null, author: { bot: false, id },
+      content, guild: null, channelId: 'tavern', inGuild: () => false, author: { bot: false, id },
       reply: async (payload: MessageReplyOptions) => { chatReplies.push(payload); },
     }),
   };
 }
 
 describe('Discord safety', () => {
+  it('shares public chances across inline chat and /roll but keeps private GIFs ephemeral', async (t) => {
+    const bot = offlineBot(t);
+    t.mock.method(cryptoRng, 'nextInt', createSequenceRng([20, 30, 30, 20, 30, 30, 42]).nextInt);
+    await bot.chat('attack [d20+8]');
+    await bot.slash('d30', { private: true });
+    await bot.slash('d30');
+    await bot.slash('d20', { private: true });
+    await bot.chat('d30');
+    await bot.slash('d30', { private: true });
+    await bot.slash('d67', { private: true });
+    assert.match(bot.chatReplies[0].content!, /🔥/);
+    assert.equal(bot.slashReplies[0].embeds, undefined);
+    assert.equal(bot.chatReplies[1].embeds, undefined);
+    assert.match(bot.slashReplies[1].content!, /👑/);
+    assert.ok(!hasFlag(bot.slashReplies[1], MessageFlags.Ephemeral));
+    assert.match(bot.slashReplies[3].content!, /👑/);
+    for (const index of [3, 4]) {
+      const reply = bot.slashReplies[index];
+      assert.ok(hasFlag(reply, MessageFlags.Ephemeral));
+      assert.ok(!hasFlag(reply, MessageFlags.SuppressEmbeds));
+      assert.equal(reply.embeds?.length, 1);
+      assert.equal(reply.components, undefined);
+      assert.deepEqual(reply.allowedMentions, { parse: [], repliedUser: false });
+    }
+  });
+
+  it('sends one curated chat GIF and keeps untrusted links suppressed', async (t) => {
+    const bot = offlineBot(t);
+    await bot.chat('d67');
+    await bot.chat('d67 label https://example.invalid/ @everyone');
+    assert.equal(bot.chatReplies.length, 2);
+    const [regular, link] = bot.chatReplies;
+    assert.equal(regular.embeds?.length, 1);
+    assert.ok(!hasFlag(regular, MessageFlags.SuppressEmbeds));
+    assert.doesNotMatch(regular.content!, /https?:/);
+    assert.equal(regular.components, undefined);
+    assert.deepEqual(regular.allowedMentions, { parse: [], repliedUser: false });
+    assert.ok(hasFlag(link, MessageFlags.SuppressEmbeds));
+    assert.equal(link.embeds, undefined);
+    assert.doesNotMatch(link.content!, /@everyone/);
+  });
+
   it('protects private replies, includes only safe label text, and blocks mentions', async (t) => {
     const bot = offlineBot(t);
     const expression = '1d1 hit **bold** @everyone <@123456789012345678>';

@@ -5,18 +5,19 @@ import {
   MessageFlags,
   Options,
   Partials,
+  PermissionFlagsBits,
   REST,
   Routes,
   type Guild,
   type Message,
 } from 'discord.js';
 import {
-  formatRollResults,
   processDiscordMessage,
   type EngineLimits,
   type RoundingMode,
 } from '../engine/index.js';
 import { handleSlashCommand, slashCommands } from './commands.js';
+import { RollReactions } from './reactions.js';
 import { formatRollError, logFailure, NO_MENTIONS, RollLimiter } from './safety.js';
 
 export interface BotConfig {
@@ -29,6 +30,12 @@ export interface BotConfig {
 }
 
 const PREFIX_ROLE_MARKER = 'rollem:prefix:';
+
+function canEmbed(message: Message): boolean {
+  if (!message.inGuild()) return true;
+  const me = message.guild.members.me;
+  return !!me && message.channel.permissionsFor(me).has(PermissionFlagsBits.EmbedLinks);
+}
 
 /**
  * Checks if the bot has a Rollem-compatible `rollem:prefix:<prefix>` role in this guild.
@@ -81,6 +88,7 @@ export function createDiscordBot(config: BotConfig): Client {
   });
 
   const limiter = new RollLimiter();
+  const reactions = new RollReactions();
   client.on(Events.Error, (err) => logFailure('Discord client', err));
   client.on(Events.ShardError, (err) => logFailure('Discord gateway', err));
 
@@ -109,7 +117,7 @@ export function createDiscordBot(config: BotConfig): Client {
         return;
       }
       limiter.record(interaction.user.id);
-      await handleSlashCommand(interaction, config);
+      await handleSlashCommand(interaction, config, reactions);
     } catch (err) {
       logFailure('Slash command delivery', err);
     }
@@ -130,12 +138,18 @@ export function createDiscordBot(config: BotConfig): Client {
       limiter.record(userId);
       if (!outcome.error && outcome.results.length === 0) return;
 
+      const reply = outcome.error
+        ? { content: formatRollError(outcome.error) }
+        : reactions.reply(outcome.results, {
+            userId,
+            guildId: message.guildId,
+            channelId: message.channelId,
+            canEmbed: canEmbed(message),
+          });
       await message.reply({
-        content: outcome.error
-          ? formatRollError(outcome.error)
-          : formatRollResults(outcome.results),
+        ...reply,
         allowedMentions: NO_MENTIONS,
-        flags: MessageFlags.SuppressEmbeds,
+        flags: reply.embeds ? undefined : MessageFlags.SuppressEmbeds,
       });
     } catch (err) {
       logFailure('Chat roll', err);

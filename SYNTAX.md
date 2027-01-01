@@ -93,3 +93,19 @@ Roll different expressions together in a single message, each with its own label
 Embed as many rolls as you want inside normal sentences:
 - `I charge the dragon [1d20+7 to hit] dealing [2d6+4 slashing] + [1d6 radiant]!`
 - `Rolling saves [3x 1d20+2 >= 13 dex save] and damage [8d6 fireball]`
+
+---
+
+## 5. Discord reactions
+
+| Roll | Reaction |
+| --- | --- |
+| Kept natural 20 on a d20 | 🔥 and one chance for the same player in the same channel or thread |
+| Next d30 within five minutes | A kept natural 30 earns 👑 and [Skating Basketball](https://klipy.com/gifs/skating-basketball). A miss spends the chance too. |
+| Any face on a d67 | [67 Parrot](https://klipy.com/gifs/67-parrot) |
+
+Use your normal roll syntax. Only the original faces count, so a 15 plus 5 cannot start a chain. In `3#d20+10`, two natural 20s earn two chances. Other players and unrelated dice leave your chances alone. The bot spends chances oldest first, one per d30 drawn, before sorting. Dropping a d30 still spends an attempt.
+
+Public chat and public `/roll` share chances. For private rolls use `private:true` both times. Pending chances live in memory and clear on restart.
+
+Each reply shows at most one GIF. A winning 20:30 takes priority over a d67. If the bot lacks Embed Links or the roll text contains a link, it sends only the text and emoji.

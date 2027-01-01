@@ -176,9 +176,13 @@ export interface EvalValue<T = number> {
   comparison?: ComparisonOutcome;
 }
 
+export type RolledFace = Pick<DieTerm, 'sides' | 'rawValue' | 'dropped'>;
+
 export interface SingleRollResult {
   total: number;
   rendered: string;
+  /** Original draws in evaluation order, before arithmetic or display sorting. */
+  faces: readonly RolledFace[];
   comparison?: ComparisonOutcome;
   label?: string;
   rawExpression: string;

@@ -42,19 +42,25 @@ function formatSingleLine(result: SingleRollResult, includeLabel: boolean): stri
  */
 export function formatRollResults(
   entries: RollEntryResult[],
-  options?: { mentionUser?: string; maxLength?: number },
+  options?: {
+    mentionUser?: string;
+    maxLength?: number;
+    suffixes?: ReadonlyMap<SingleRollResult, string>;
+  },
 ): string {
   const maxLength = options?.maxLength ?? DISCORD_MAX_LENGTH;
   const sections: string[] = [];
+  const line = (r: SingleRollResult, includeLabel: boolean) =>
+    formatSingleLine(r, includeLabel) + (options?.suffixes?.get(r) ?? '');
 
   for (const entry of entries) {
     if (entry.repeat === 1) {
-      sections.push(formatSingleLine(entry.results[0], true));
+      sections.push(line(entry.results[0], true));
     } else {
       const headerLabel = entry.label ? ` — *${escapeRollText(entry.label)}*` : '';
       const lines: string[] = [`**${escapeRollText(entry.rawExpression)}**${headerLabel}`];
       for (const r of entry.results) {
-        lines.push(`• ${formatSingleLine(r, false)}`);
+        lines.push(`• ${line(r, false)}`);
       }
       if (entry.summary) {
         const s = entry.summary;

@@ -15,6 +15,7 @@ import {
   type ParsedRollEntry,
   type PerDieNode,
   type RandomSource,
+  type RolledFace,
   type RollEntryResult,
   type RoundingMode,
   type SingleRollResult,
@@ -25,6 +26,7 @@ interface RuntimeContext {
   rounding: RoundingMode;
   limits: EngineLimits;
   remainingWork: number;
+  faces: RolledFace[];
 }
 
 function spendWork(ctx: RuntimeContext, units = 1): void {
@@ -281,6 +283,11 @@ function evaluateDiceNode(node: DiceNode, ctx: RuntimeContext): EvalValue<Fracti
     }
   }
 
+  // Record each draw just once, after keep/drop but before sorting or per-die math.
+  for (const { sides, rawValue, dropped } of dice) {
+    ctx.faces.push({ sides, rawValue, dropped });
+  }
+
   const orderedDice =
     noSort || aro
       ? dice
@@ -477,6 +484,7 @@ export function evaluateRollEntries(
     rounding: options?.rounding ?? 'exact',
     limits,
     remainingWork: limits.maxWorkPerMessage,
+    faces: [],
   };
   return entries.map((entry) => evaluateEntry(entry, ctx));
 }
@@ -492,11 +500,13 @@ function evaluateEntry(entry: ParsedRollEntry, ctx: RuntimeContext): RollEntryRe
   const results: SingleRollResult[] = [];
   let sum = new Fraction(0);
   for (let i = 0; i < entry.repeat; i += 1) {
+    ctx.faces = [];
     const val = evaluateExpr(entry.expr, ctx);
     if (entry.repeat > 1) sum = sum.add(val.total);
     results.push({
       total: numericResult(val.total),
       rendered: val.rendered,
+      faces: ctx.faces,
       comparison: val.comparison,
       label: entry.label,
       rawExpression: entry.rawExpression,

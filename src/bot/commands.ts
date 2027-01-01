@@ -1,6 +1,7 @@
 import {
   EmbedBuilder,
   MessageFlags,
+  PermissionFlagsBits,
   SlashCommandBuilder,
   type ChatInputCommandInteraction,
 } from 'discord.js';
@@ -8,10 +9,10 @@ import {
   MAX_INPUT_LENGTH,
   evaluateRollText,
   rollErrorMessage,
-  formatRollResults,
   type EngineLimits,
   type RoundingMode,
 } from '../engine/index.js';
+import type { RollReactions, RollReply } from './reactions.js';
 import { formatRollError, NO_MENTIONS } from './safety.js';
 
 export const slashCommands = [
@@ -55,6 +56,7 @@ export interface CommandHandlerConfig {
 export async function handleSlashCommand(
   interaction: ChatInputCommandInteraction,
   config: CommandHandlerConfig,
+  reactions: RollReactions,
 ): Promise<void> {
   if (interaction.commandName === 'syntax') {
     const embed = new EmbedBuilder()
@@ -118,24 +120,31 @@ export async function handleSlashCommand(
         ? selected
         : config.defaultRounding;
     let isPrivate = interaction.options.getBoolean('private') ?? false;
-    let content: string;
+    let reply: RollReply;
     try {
       const results = evaluateRollText(expression, { rounding, limits: config.limits });
-      const roundingNote = rounding !== 'exact' ? `\n*Rounding: ${rounding}*` : '';
-      content = formatRollResults(results) + roundingNote;
+      reply = reactions.reply(results, {
+        userId: interaction.user.id,
+        channelId: interaction.channelId,
+        guildId: interaction.guildId,
+        private: isPrivate,
+        canEmbed: !interaction.guildId || interaction.appPermissions.has(PermissionFlagsBits.EmbedLinks),
+      });
+      if (rounding !== 'exact') reply.content += `\n*Rounding: ${rounding}*`;
     } catch (err) {
-      content = formatRollError(rollErrorMessage(err));
+      reply = { content: formatRollError(rollErrorMessage(err)) };
       isPrivate = true;
     }
 
     // A failed transport may already have acknowledged this interaction.
     // Keep the single delivery attempt outside the roll error handler.
+    const flags: (MessageFlags.Ephemeral | MessageFlags.SuppressEmbeds)[] = [];
+    if (isPrivate) flags.push(MessageFlags.Ephemeral);
+    if (!reply.embeds) flags.push(MessageFlags.SuppressEmbeds);
     await interaction.reply({
-      content,
+      ...reply,
       allowedMentions: NO_MENTIONS,
-      flags: isPrivate
-        ? [MessageFlags.Ephemeral, MessageFlags.SuppressEmbeds]
-        : MessageFlags.SuppressEmbeds,
+      flags,
     });
   }
 }

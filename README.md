@@ -4,6 +4,16 @@ A lightweight, self-hostable Discord dice-rolling bot inspired by [Rollem](https
 
 See [SYNTAX.md](./SYNTAX.md) for the complete dice syntax reference.
 
+## Test RollHut Beta on `dev`
+
+A kept natural 20 gets 🔥. Roll `d30` in the same channel within five minutes for a shot at 👑 and the skating GIF. Rolling `d67` shows the parrot on any result. [How the roll chains work](./SYNTAX.md#5-discord-reactions)
+
+1. Create a **separate application** in the [Discord Developer Portal](https://discord.com/developers/applications) for RollHut Beta. Enable **Message Content Intent** on its Bot page. Keep the live bot's token and application ID unchanged.
+2. Invite the beta bot to a test server using the `bot` and `applications.commands` scopes. Give it View Channel, Send Messages, Read Message History and Embed Links. Keep the two bots in separate servers or channels to avoid duplicate replies.
+3. On your computer or another host, select the `dev` branch. Save the beta bot's token as `DISCORD_TOKEN`, its application ID as `DISCORD_CLIENT_ID`, and your test server's ID as `DISCORD_GUILD_ID`. Use host secrets or a local `.env`. The guild setting only scopes slash command registration.
+4. Run one long-lived worker with the included Dockerfile, or use Node 22 with build command `npm ci --include=dev --ignore-scripts && npm run build` and start command `npm start`. Use `/healthz` if the host requires a readiness check. The worker needs an outbound Discord connection.
+5. Try `d67` for a guaranteed GIF. Run `npm test` after installing dependencies for deterministic 20:30 tests without a Discord token.
+
 ---
 
 ## Features
